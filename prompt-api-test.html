@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prompt API 测试</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 30px;
+            border-radius: 10px;
+            backdrop-filter: blur(10px);
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 5px;
+            font-weight: bold;
+        }
+        .available { background: #4CAF50; }
+        .unavailable { background: #f44336; }
+        .warning { background: #ff9800; }
+        button {
+            background: white;
+            color: #667eea;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            margin: 5px;
+        }
+        button:hover { opacity: 0.9; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        textarea, input {
+            width: 100%;
+            padding: 10px;
+            margin: 10px 0;
+            border: none;
+            border-radius: 5px;
+            font-family: inherit;
+        }
+        .response {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 15px;
+            border-radius: 5px;
+            margin-top: 10px;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔍 Prompt API 诊断工具</h1>
+
+        <div id="status" class="status unavailable">正在检查 API 可用性...</div>
+
+        <div id="info">
+            <h3>📋 系统信息</h3>
+            <div id="systemInfo">加载中...</div>
+        </div>
+
+        <div id="capabilities" style="display: none;">
+            <h3>⚙️ API 能力</h3>
+            <div id="capabilitiesInfo">加载中...</div>
+        </div>
+
+        <div id="testSection" style="display: none;">
+            <h3>🧪 测试 Prompt API</h3>
+            <textarea id="promptInput" rows="3" placeholder="输入你的问题...">请分析一下这个网页的性能优化建议</textarea>
+            <button id="testBtn">发送测试请求</button>
+            <button id="streamBtn">流式测试</button>
+            <div id="response" class="response" style="display: none;"></div>
+        </div>
+
+        <div id="troubleshooting">
+            <h3>🔧 故障排除</h3>
+            <ol>
+                <li><strong>启用实验性功能：</strong>
+                    <br>访问 <code>chrome://flags/#optimization-guide-on-device-model</code>
+                    <br>设置为 "Enabled BypassPrefRequirement"
+                </li>
+                <li><strong>重启浏览器</strong> - 完全关闭并重新打开 Chrome</li>
+                <li><strong>等待模型下载</strong> - 首次使用需要下载 ~1-2GB 的 AI 模型</li>
+                <li><strong>检查网络连接</strong> - 需要稳定的互联网连接</li>
+                <li><strong>更新 Chrome</strong> - 需要 Chrome 127+ 版本</li>
+            </ol>
+
+            <button onclick="checkAgain()">重新检查</button>
+            <button onclick="openFlags()">打开设置页面</button>
+        </div>
+    </div>
+
+    <script>
+        let aiSession = null;
+
+        async function checkAPI() {
+            const statusEl = document.getElementById('status');
+            const infoEl = document.getElementById('systemInfo');
+            const capabilitiesEl = document.getElementById('capabilities');
+            const testSectionEl = document.getElementById('testSection');
+
+            statusEl.textContent = '正在检查 API 可用性...';
+            statusEl.className = 'status warning';
+
+            // 系统信息
+            const userAgent = navigator.userAgent;
+            const chromeMatch = userAgent.match(/Chrome\/(\d+)/);
+            const chromeVersion = chromeMatch ? chromeMatch[1] : '未知';
+
+            infoEl.innerHTML = `
+                <strong>Chrome 版本:</strong> ${chromeVersion}<br>
+                <strong>用户代理:</strong> ${userAgent}<br>
+                <strong>平台:</strong> ${navigator.platform}<br>
+                <strong>语言:</strong> ${navigator.language}<br>
+                <strong>在线状态:</strong> ${navigator.onLine ? '在线' : '离线'}
+            `;
+
+            // 检查 window.ai
+            if (!window.ai) {
+                statusEl.textContent = '❌ Prompt API 不可用 - window.ai 未定义';
+                statusEl.className = 'status unavailable';
+                infoEl.innerHTML += '<br><strong>错误:</strong> window.ai 对象不存在';
+                return;
+            }
+
+            infoEl.innerHTML += '<br><strong>✅ window.ai 可用</strong>';
+
+            try {
+                // 检查能力
+                const capabilities = await window.ai.canCreateTextSession();
+                document.getElementById('capabilitiesInfo').innerHTML = `
+                    <strong>可用性:</strong> ${capabilities.available}<br>
+                    <strong>支持的语言:</strong> ${capabilities.supportedLanguages?.join(', ') || '未知'}<br>
+                    <strong>默认温度:</strong> ${capabilities.defaultTemperature || '未知'}<br>
+                    <strong>最大温度:</strong> ${capabilities.maxTemperature || '未知'}<br>
+                    <strong>默认 Top-K:</strong> ${capabilities.defaultTopK || '未知'}<br>
+                    <strong>最大 Top-K:</strong> ${capabilities.maxTopK || '未知'}
+                `;
+
+                capabilitiesEl.style.display = 'block';
+
+                if (capabilities.available === 'no') {
+                    statusEl.textContent = '❌ Prompt API 不可用 - 模型未准备就绪';
+                    statusEl.className = 'status unavailable';
+                    infoEl.innerHTML += '<br><strong>原因:</strong> AI 模型可能还在下载中，请等待几分钟';
+                    return;
+                }
+
+                if (capabilities.available === 'after-download') {
+                    statusEl.textContent = '⏳ Prompt API 需要下载模型';
+                    statusEl.className = 'status warning';
+                    infoEl.innerHTML += '<br><strong>状态:</strong> 需要下载 AI 模型 (~1-2GB)';
+                    return;
+                }
+
+                // 尝试创建会话
+                try {
+                    aiSession = await window.ai.createTextSession({
+                        temperature: 0.7,
+                        topK: 40
+                    });
+
+                    statusEl.textContent = '✅ Prompt API 可用 - 可以开始测试';
+                    statusEl.className = 'status available';
+                    testSectionEl.style.display = 'block';
+
+                } catch (sessionError) {
+                    statusEl.textContent = '❌ 无法创建 AI 会话';
+                    statusEl.className = 'status unavailable';
+                    infoEl.innerHTML += `<br><strong>会话错误:</strong> ${sessionError.message}`;
+                }
+
+            } catch (error) {
+                statusEl.textContent = '❌ 检查 API 能力时出错';
+                statusEl.className = 'status unavailable';
+                infoEl.innerHTML += `<br><strong>错误:</strong> ${error.message}`;
+            }
+        }
+
+        async function testPrompt() {
+            const promptInput = document.getElementById('promptInput');
+            const responseEl = document.getElementById('response');
+            const testBtn = document.getElementById('testBtn');
+
+            if (!aiSession) {
+                alert('AI 会话未初始化');
+                return;
+            }
+
+            const prompt = promptInput.value.trim();
+            if (!prompt) {
+                alert('请输入提示内容');
+                return;
+            }
+
+            testBtn.disabled = true;
+            testBtn.textContent = '发送中...';
+            responseEl.style.display = 'block';
+            responseEl.textContent = '正在生成响应...';
+
+            try {
+                const response = await aiSession.prompt(prompt);
+                responseEl.textContent = response;
+            } catch (error) {
+                responseEl.textContent = `错误: ${error.message}`;
+            } finally {
+                testBtn.disabled = false;
+                testBtn.textContent = '发送测试请求';
+            }
+        }
+
+        async function testStreaming() {
+            const promptInput = document.getElementById('promptInput');
+            const responseEl = document.getElementById('response');
+            const streamBtn = document.getElementById('streamBtn');
+
+            if (!aiSession) {
+                alert('AI 会话未初始化');
+                return;
+            }
+
+            const prompt = promptInput.value.trim();
+            if (!prompt) {
+                alert('请输入提示内容');
+                return;
+            }
+
+            streamBtn.disabled = true;
+            streamBtn.textContent = '流式测试中...';
+            responseEl.style.display = 'block';
+            responseEl.textContent = '';
+
+            try {
+                const stream = await aiSession.promptStreaming(prompt);
+                const reader = stream.getReader();
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    responseEl.textContent += value;
+                }
+            } catch (error) {
+                responseEl.textContent = `错误: ${error.message}`;
+            } finally {
+                streamBtn.disabled = false;
+                streamBtn.textContent = '流式测试';
+            }
+        }
+
+        function checkAgain() {
+            checkAPI();
+        }
+
+        function openFlags() {
+            window.open('chrome://flags/#optimization-guide-on-device-model', '_blank');
+        }
+
+        // 页面加载时自动检查
+        window.addEventListener('load', checkAPI);
+
+        // 绑定事件
+        document.getElementById('testBtn').addEventListener('click', testPrompt);
+        document.getElementById('streamBtn').addEventListener('click', testStreaming);
+    </script>
+</body>
+</html>

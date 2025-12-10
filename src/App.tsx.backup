@@ -1,0 +1,393 @@
+import { Component, createSignal, Show, onMount } from "solid-js";
+import Chat, { Message } from "./components/Chat";
+import AnalysisResults from "./components/AnalysisResults";
+import { promptAPI } from "./services/promptAPI";
+import { WebPageAnalyzer, PageAnalysis } from "./services/webAnalyzer";
+
+const App: Component = () => {
+  const [messages, setMessages] = createSignal<Message[]>([]);
+  const [isLoading, setIsLoading] = createSignal(false);
+  const [analysis, setAnalysis] = createSignal<PageAnalysis | null>(null);
+  const [isAnalyzing, setIsAnalyzing] = createSignal(false);
+  const [apiAvailable, setApiAvailable] = createSignal(false);
+  const [modelStatus, setModelStatus] = createSignal<{
+    available: boolean;
+    status: "unavailable" | "downloading" | "ready";
+    message: string;
+    debugInfo?: {
+      chromeVersion?: string;
+      flagEnabled?: boolean;
+      windowAiExists?: boolean;
+      errorDetails?: string;
+    };
+  } | null>(null);
+  const [currentTab, setCurrentTab] = createSignal<"analysis" | "chat">(
+    "analysis"
+  );
+  const [isMonitoring, setIsMonitoring] = createSignal(false);
+  let stopMonitoring: (() => void) | null = null;
+
+  const checkModelStatus = async () => {
+    const status = await promptAPI.getModelStatus();
+    setModelStatus(status);
+    setApiAvailable(status.available);
+    console.log("AI Model Status:", status);
+    
+    // 如果正在下载且未监控，则开始监控
+    if (status.status === 'downloading' && !isMonitoring()) {
+      startAutoMonitoring();
+    }
+  };
+
+  const startAutoMonitoring = () => {
+    if (isMonitoring()) return;
+    
+    setIsMonitoring(true);
+    console.log('🔄 开始监控AI模型下载状态...');
+    
+    stopMonitoring = promptAPI.startMonitoring((status) => {
+      setModelStatus(status);
+      setApiAvailable(status.available);
+      
+      if (status.status === 'ready') {
+        setIsMonitoring(false);
+        console.log('✅ AI模型下载完成！');
+        // 下载完成后显示成功消息
+        setMessages([{
+          id: Date.now().toString(),
+          role: 'assistant',
+          content: '🎉 AI 模型下载完成！现在可以使用所有AI功能了。',
+          timestamp: new Date(),
+        }]);
+      }
+    }, 5000); // 每5秒检查一次
+  };
+
+  const stopAutoMonitoring = () => {
+    if (stopMonitoring) {
+      stopMonitoring();
+      stopMonitoring = null;
+    }
+    setIsMonitoring(false);
+    console.log('⏸️ 停止监控AI模型下载状态');
+  };
+    // 如果正在下载且未监控，则开始监控
+    if (status.status === 'downloading' && !isMonitoring()) {
+      startAutoMonitoring();
+    }
+  };
+
+  const startAutoMonitoring = () => {
+    if (isMonitoring()) return;
+    
+    setIsMonitoring(true);
+    console.log('🔄 开始监控AI模型下载状态...');
+    
+    stopMonitoring = promptAPI.startMonitoring((status) => {
+      setModelStatus(status);
+      setApiAvailable(status.available);
+      
+      if (status.status === 'ready') {
+        setIsMonitoring(false);
+        console.log('✅ AI模型下载完成！');
+        // 下载完成后显示成功消息
+        setMessages([{
+          id: Date.now().toString(),
+          role: 'assistant',
+          content: '🎉 AI 模型下载完成！现在可以使用所有AI功能了。',
+          timestamp: new Date(),
+        }]);
+      }
+    }, 5000); // 每5秒检查一次
+  };
+
+  const stopAutoMonitoring = () => {
+    if (stopMonitoring) {
+      stopMonitoring();
+      stopMonitoring = null;
+    }
+    setIsMonitoring(false);
+    console.log('⏸️ 停止监控AI模型下载状态');
+  };
+
+  onMount(async () => {
+    // Check AI model status
+    await checkModelStatus();
+    
+    // 组件卸载时停止监控
+    return () => {
+      stopAutoMonitoring();
+    };
+
+    if (apiAvailable()) {
+      // Add welcome message
+      setMessages([
+        {
+          id: "1",
+          role: "assistant",
+          content:
+            '你好！我是 AI 网页优化助手。\n\n✅ Chrome Prompt API 已启用\n\n我可以帮你分析当前网页并提供优化建议。点击"分析网页"开始，或直接向我提问！',
+          timestamp: new Date(),
+        },
+      ]);
+    } else {
+      const status = modelStatus();
+      setMessages([
+        {
+          id: "1",
+          role: "assistant",
+          content: `⚠️ ${
+            status?.message || "Chrome Prompt API 未启用"
+          }\n\n请在 Chrome 中启用实验性功能：\n1. 访问 chrome://flags/#optimization-guide-on-device-model\n2. 启用该功能\n3. 重启浏览器\n\n注意：需要 Chrome 127+ 版本`,
+          timestamp: new Date(),
+        },
+      ]);
+    }
+  });
+
+  const handleAnalyze = async () => {
+    setIsAnalyzing(true);
+    try {
+      const result = await WebPageAnalyzer.analyze();
+      setAnalysis(result);
+      setCurrentTab("analysis");
+
+      // Generate summary and send to AI
+      if (apiAvailable()) {
+        const summary = WebPageAnalyzer.generateSummary(result);
+        const aiResponse = await promptAPI.prompt(
+          `以下是网页分析结果：\n\n${summary}\n\n请简要总结主要问题并给出3-5条优先级最高的优化建议。`
+        );
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: Date.now().toString(),
+            role: "assistant",
+            content: `📊 网页分析完成！\n\n${aiResponse}`,
+            timestamp: new Date(),
+          },
+        ]);
+      }
+    } catch (error) {
+      console.error("Analysis error:", error);
+      alert("分析失败，请重试");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handleSendMessage = async (message: string) => {
+    if (!apiAvailable()) {
+      alert("Prompt API 不可用，请先启用");
+      return;
+    }
+
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: "user",
+      content: message,
+      timestamp: new Date(),
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    setIsLoading(true);
+
+    try {
+      // Include analysis context if available
+      let prompt = message;
+      if (analysis()) {
+        const summary = WebPageAnalyzer.generateSummary(analysis()!);
+        prompt = `基于以下网页分析结果回答问题：\n\n${summary}\n\n用户问题：${message}`;
+      }
+
+      const response = await promptAPI.prompt(prompt);
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: response,
+        timestamp: new Date(),
+      };
+
+      setMessages((prev) => [...prev, assistantMessage]);
+    } catch (error) {
+      console.error("Chat error:", error);
+      const errorMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: "抱歉，处理您的请求时出错了。请重试。",
+        timestamp: new Date(),
+      };
+      setMessages((prev) => [...prev, errorMessage]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleNewAnalysis = () => {
+    setAnalysis(null);
+    setMessages([]);
+    setCurrentTab("analysis");
+  };
+
+  return (
+    <div class="min-h-screen flex flex-col max-w-[1200px] mx-auto">
+      <header class="px-6 py-8 text-center">
+        <h1 class="text-4xl font-bold mb-2 bg-linear-to-r from-blue-500 to-purple-600 bg-clip-text text-transparent">
+          🔍 AI Web Scanner
+        </h1>
+        <p class="text-gray-600 text-lg mb-6">
+          基于 Chrome Prompt API 的本地网页优化分析助手
+        </p>
+
+        <Show when={modelStatus()}>
+          <div
+            class={`mb-6 p-4 rounded-lg text-center font-medium ${
+              modelStatus()?.status === "ready"
+                ? "bg-green-50 text-green-800 border border-green-200"
+                : modelStatus()?.status === "downloading"
+                ? "bg-yellow-50 text-yellow-800 border border-yellow-200"
+                : "bg-red-50 text-red-800 border border-red-200"
+            }`}
+          >
+            <div class="flex items-center justify-center gap-2 mb-2">
+              {modelStatus()?.status === "ready" && "✅"}
+              {modelStatus()?.status === "downloading" && (
+                <span class="animate-spin">⏳</span>
+              )}
+              {modelStatus()?.status === "unavailable" && "❌"}
+              <span class="font-semibold">
+                {modelStatus()?.status === "ready" && "AI 模型已就绪"}
+                {modelStatus()?.status === "downloading" && "AI 模型下载中"}
+                {modelStatus()?.status === "unavailable" && "AI 模型不可用"}
+              </span>
+              <Show when={isMonitoring()}>
+                <span class="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">自动监控中</span>
+              </Show>
+            </div>
+            <p class="text-sm mb-3 whitespace-pre-line">{modelStatus()?.message}</p>
+
+            <Show when={modelStatus()?.debugInfo}>
+              <details class="text-left text-xs bg-gray-100 p-2 rounded mt-2">
+                <summary class="cursor-pointer font-medium">
+                  🔧 调试信息
+                </summary>
+                <div class="mt-2 space-y-1">
+                  <div>
+                    Chrome 版本: {modelStatus()?.debugInfo?.chromeVersion}
+                  </div>
+                  <div>
+                    实验性功能:{" "}
+                    {modelStatus()?.debugInfo?.flagEnabled
+                      ? "✅ 已启用"
+                      : "❌ 未启用"}
+                  </div>
+                  <div>
+                    window.ai 对象:{" "}
+                    {modelStatus()?.debugInfo?.windowAiExists
+                      ? "✅ 存在"
+                      : "❌ 不存在"}
+                  </div>
+                  <Show when={modelStatus()?.debugInfo?.errorDetails}>
+                    <div>
+                      错误详情: {modelStatus()?.debugInfo?.errorDetails}
+                    </div>
+                  </Show>
+                </div>
+              </details>
+            </Show>
+          </div>
+        </Show>
+
+        <div class="flex gap-3 justify-center items-center flex-wrap">
+          <button
+            class="bg-linear-to-r from-blue-500 to-purple-600 text-white px-8 py-3 rounded-lg font-semibold text-lg transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:transform-none"
+            onClick={handleAnalyze}
+            disabled={isAnalyzing()}
+          >
+            {isAnalyzing() ? "分析中..." : "🚀 分析当前网页"}
+          </button>
+          <Show when={analysis()}>
+            <button
+              class="bg-white text-blue-600 px-6 py-3 border-2 border-blue-600 rounded-lg font-semibold transition-all duration-300 hover:bg-blue-600 hover:text-white"
+              onClick={handleNewAnalysis}
+            >
+              ✨ 重新分析
+            </button>
+          </Show>
+        </div>
+      </header>
+
+      <div class="flex gap-1 bg-white px-6 border-b-2 border-gray-200">
+        <button
+          class={`px-6 py-3 border-none font-semibold text-sm cursor-pointer transition-all duration-200 rounded-t-lg ${
+            currentTab() === "analysis"
+              ? "text-blue-600 border-b-3 border-blue-600 bg-blue-50 -mb-0.5"
+              : "text-gray-500 bg-transparent border-b-3 border-transparent -mb-0.5 hover:text-blue-600"
+          }`}
+          onClick={() => setCurrentTab("analysis")}
+        >
+          📊 分析结果
+        </button>
+        <button
+          class={`px-6 py-3 border-none font-semibold text-sm cursor-pointer transition-all duration-200 rounded-t-lg ${
+            currentTab() === "chat"
+              ? "text-blue-600 border-b-3 border-blue-600 bg-blue-50 -mb-0.5"
+              : "text-gray-500 bg-transparent border-b-3 border-transparent -mb-0.5 hover:text-blue-600"
+          }`}
+          onClick={() => setCurrentTab("chat")}
+        >
+          💬 AI 对话 {messages().length > 0 && `(${messages().length})`}
+        </button>
+      </div>
+
+      <main class="flex-1 px-6 py-6">
+        <Show when={currentTab() === "analysis"}>
+          <AnalysisResults analysis={analysis()} isLoading={isAnalyzing()} />
+          <Show when={!isAnalyzing() && !analysis()}>
+            <div class="text-center py-20 px-5 bg-white rounded-xl shadow-lg">
+              <div class="text-8xl mb-6 opacity-50">🔍</div>
+              <h2 class="text-3xl mb-3 text-gray-900">开始分析网页</h2>
+              <p class="text-lg text-gray-600 mb-8">
+                点击上方"分析当前网页"按钮，让 AI 帮你找出优化机会
+              </p>
+              <ul class="inline-block text-left">
+                <li class="text-lg py-3 text-gray-700 font-medium">
+                  ⚡ 性能指标分析
+                </li>
+                <li class="text-lg py-3 text-gray-700 font-medium">
+                  ♿ 可访问性检查
+                </li>
+                <li class="text-lg py-3 text-gray-700 font-medium">
+                  🔍 SEO 优化建议
+                </li>
+                <li class="text-lg py-3 text-gray-700 font-medium">
+                  ✨ 最佳实践检测
+                </li>
+                <li class="text-lg py-3 text-gray-700 font-medium">
+                  🔒 安全性审查
+                </li>
+              </ul>
+            </div>
+          </Show>
+        </Show>
+
+        <Show when={currentTab() === "chat"}>
+          <Chat
+            messages={messages()}
+            onSendMessage={handleSendMessage}
+            isLoading={isLoading()}
+          />
+        </Show>
+      </main>
+
+      <footer class="px-6 py-6 text-center text-gray-600 border-t border-gray-200 mt-auto">
+        <p class="text-sm text-gray-400">
+          本应用完全在本地运行，不会发送任何数据到外部服务器
+        </p>
+      </footer>
+    </div>
+  );
+};
+
+export default App;

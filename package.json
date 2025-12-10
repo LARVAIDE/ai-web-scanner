@@ -1,0 +1,24 @@
+{
+  "name": "ai-web-scanner",
+  "version": "1.0.0",
+  "description": "AI-powered webpage optimization scanner using Chrome Prompt API and SolidJS",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "solid-js": "^1.8.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "@types/dom-chromium-ai": "^0.0.11",
+    "autoprefixer": "^10.4.22",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.17",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.8",
+    "vite-plugin-solid": "^2.8.2"
+  }
+}
